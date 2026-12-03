@@ -1,0 +1,3 @@
+run,origin,target,origin_close,forecast,actual,confidence,signal
+20261130T120000Z-d43cd68e3b9b,2026-11-30,2026-12-01,785.7,785.19,782.68,58.6,watch
+20261130T120000Z-d43cd68e3b9b,2026-11-30,2026-12-02,785.7,779.79,775.36,62.5,watch

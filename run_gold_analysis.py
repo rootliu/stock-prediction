@@ -49,7 +49,7 @@ from models.event_sentiment import (
 )
 from models.volatility_regime import compute_regime_info
 from models.market_regime import compute_market_regime, format_regime_report
-from models import gold_feed, gold_shadow
+from models import gold_feed, gold_reversal, gold_shadow
 
 TROY_OZ_TO_GRAM = 31.1035
 _TRADE_CALENDAR_CACHE: pd.DatetimeIndex | None = None
@@ -783,6 +783,8 @@ def _write_report_outputs(
     metrics_csv = output_dir / f"{prefix}_backtest.csv"
     event_metrics_csv = output_dir / f"{prefix}_event_backtest.csv"
     scenario_json = output_dir / f"{prefix}.json"
+    if forecast_mode == "direct":
+        predictions = gold_reversal.annotate(daily_df, latest_date, predictions)
 
     scenario_rows = scenario_bundle.get("scenario_rows", []) if scenario_bundle else []
     scenario_frame = pd.DataFrame(scenario_rows)
@@ -815,6 +817,7 @@ def _write_report_outputs(
                 "close": row["close"],
                 "direction": row["direction"],
                 "confidence": row["confidence"],
+                **{k: v for k, v in row.items() if k.startswith("challenger_")},
                 **{key: row.get(key) for key in (
                     "up_probability", "down_probability", "flat_probability", "direction_signal",
                     "confidence_low", "confidence_high", "calibration_count", "confidence_method",
@@ -860,6 +863,13 @@ def _write_report_outputs(
                 f"- 波动区间: `{first_pred['range_low']:.2f} ~ {first_pred['range_high']:.2f}` 元/克",
             ]
         )
+        if "challenger_state" in first_pred:
+            md_lines.append(
+                f"- 实验对照（不替代正式预测）：首日状态 {first_pred['challenger_state']}，"
+                f"同类历史 {first_pred['challenger_n']} 例，涨 {first_pred['challenger_up']:.1%} / "
+                f"跌 {first_pred['challenger_down']:.1%} / 平 {first_pred['challenger_flat']:.1%}，"
+                f"信号 {first_pred['challenger_signal']}。这是历史频率估计，未经前瞻验证。"
+            )
     for line in _summarize_event_drivers(scenario_bundle):
         md_lines.append(f"- {line}")
     if not report_frame.empty:

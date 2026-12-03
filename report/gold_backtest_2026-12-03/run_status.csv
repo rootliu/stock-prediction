@@ -1,0 +1,9 @@
+run_id,started_at,status,delivery,origin,reason
+20261130T010001Z-9f32d0f33c7d,2026-11-30T01:00:01.243633+00:00,no_forecast,unconfirmed,,"models.gold_feed.FeedError: cross: primary: KeyError: 'dxy'; yahoo-chart: ValueError: cannot reindex on an axis with duplicate labels; cache: FeedError: cross.dxy: expected 2026-11-27, last 2026-11-26, rows 982"
+20261130T120000Z-d43cd68e3b9b,2026-11-30T12:00:00.575778+00:00,ok,unconfirmed,2026-11-30,
+20261201T010001Z-41e79f0ce738,2026-12-01T01:00:01.135829+00:00,no_forecast,unconfirmed,,"models.gold_feed.FeedError: comex: primary: RuntimeError: COMEX GC=F 数据为空; yahoo-chart: FeedError: comex: missing/duplicate session; cache: FeedError: comex.close: expected 2026-11-30, last 2026-11-27, rows 983"
+20261201T120000Z-f50b6dbbd744,2026-12-01T12:00:00.821398+00:00,no_forecast,unconfirmed,,"Command '['/Users/rootliu/code/stock-prediction/.venv/bin/python', '/Users/rootliu/code/stock-prediction/run_gold_analysis.py', '--skip-backtest', '--forecast-mode', 'direct', '--target-end', '2026-12-04', '--report-dir', '/private/tmp/gold-direct-agent/runs/20261201T120000Z-f50b6dbbd744']' timed out after 1799.999853667 seconds"
+20261202T010000Z-ddfcb40824eb,2026-12-02T01:00:00.398147+00:00,no_forecast,unconfirmed,,"models.gold_feed.FeedError: comex: primary: RuntimeError: COMEX GC=F 数据为空; yahoo-chart: FeedError: comex: missing/duplicate session; cache: FeedError: comex.close: expected 2026-12-01, last 2026-11-27, rows 983"
+20261202T120000Z-201531939320,2026-12-02T12:00:00.515746+00:00,ok,unconfirmed,2026-12-02,
+20261203T010001Z-2038b9edc614,2026-12-03T01:00:01.298675+00:00,no_forecast,unconfirmed,,"models.gold_feed.FeedError: comex: primary: RuntimeError: COMEX GC=F 数据为空; yahoo-chart: FeedError: comex: missing/duplicate session; cache: FeedError: comex.close: expected 2026-12-02, last 2026-12-01, rows 985"
+20261203T120000Z-376d15bebdae,2026-12-03T12:00:00.540000+00:00,ok,unconfirmed,2026-12-03,

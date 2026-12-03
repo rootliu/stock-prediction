@@ -289,3 +289,15 @@ numpy>=1.26.0
 - 跨市场微调 (±0.3% cap)
 - 极端行情 2σ 过滤 + 40% 压缩
 - 保留在 `run_gold_analysis_legacy.py`
+
+### Direct 实验对照（2026-12-03）
+
+定时调用和正式字段不变。在成功报告的 JSON `predictions[]` 和 CSV 中，
+`challenger_state` 区分三日跌势中的单日急跌、普通跌势、涨势或横盘；
+`challenger_n` 是同类且已到期、不重叠的历史样本数；
+`challenger_up/down/flat` 是收缩后的三分类频率（0–1，涨跌阈值 ±0.5 元/克），
+`challenger_close` 是实验价格。不得用这些字段覆盖 `close`、`confidence`、
+`direction_signal` 或情景表。少于 20 例、频率未达 60% 或价格与方向不一致时
+`challenger_signal=watch`；非 watch 也不代表信号已验证。
+在原 cron 命令前设置 `GOLD_SHADOW_REVERSAL=0` 可停用实验字段，无须切换模型或更改历史报告。
+参见 [12 月 3 日回测与复现](report/gold_backtest_2026-12-03/review.md)。

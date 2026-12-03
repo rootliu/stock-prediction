@@ -64,11 +64,22 @@ def target_after(day, n=3):
     return day.strftime("%Y-%m-%d")
 
 
-def chart(name):
+def _closed_quotes(values, dates, col, cutoff):
+    series = pd.Series(values, index=dates.tz_localize(None).normalize(), name=col)
+    if series.index.hasnans:
+        raise FeedError(f"{col}: missing session")
+    series = series.loc[series.index <= cutoff]
+    if series.index.has_duplicates:
+        raise FeedError(f"{col}: duplicate completed session")
+    return series
+
+
+def chart(name, now=None):
+    now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     frames = []
     for col, symbol in SYMBOLS[name].items():
         response = requests.get("https://query2.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe=""),
-                                params={"period1": 1672531200, "period2": int(pd.Timestamp.now(tz="UTC").timestamp()),
+                                params={"period1": 1672531200, "period2": int(now.timestamp()),
                                         "interval": "1d"}, headers={"User-Agent": "Mozilla/5.0"}, timeout=(5, 15))
         response.raise_for_status()
         result = response.json()["chart"]["result"][0]
@@ -76,8 +87,8 @@ def chart(name):
         if meta["symbol"].upper() != symbol.upper():
             raise FeedError(f"symbol mismatch for {symbol}")
         dates = pd.to_datetime(result["timestamp"], unit="s", utc=True).tz_convert(meta["exchangeTimezoneName"])
-        frames.append(pd.Series(result["indicators"]["quote"][0]["close"],
-                                index=dates.tz_localize(None).normalize(), name=col))
+        frames.append(_closed_quotes(result["indicators"]["quote"][0]["close"], dates, col,
+                                     expected(now, col if name == "cross" else name)))
     return pd.concat(frames, axis=1).rename_axis("date").reset_index()
 
 
@@ -110,7 +121,7 @@ def checked(name, raw, now):
     return df, cutoffs
 
 
-def load(fetchers, *, now=None, folder=None, backup=chart):
+def load(fetchers, *, now=None, folder=None, backup=None):
     now = pd.Timestamp.now(tz="Asia/Shanghai") if now is None else now
     folder = cache_dir() if folder is None else folder
     folder.mkdir(parents=True, exist_ok=True)
@@ -119,7 +130,7 @@ def load(fetchers, *, now=None, folder=None, backup=chart):
         path = folder / (name + ".csv")
         sources = [("primary", fn)]
         if name in SYMBOLS:
-            sources.append(("yahoo-chart", lambda: backup(name)))
+            sources.append(("yahoo-chart", lambda: chart(name, now) if backup is None else backup(name)))
         sources.append(("cache", lambda: pd.read_csv(path, float_precision="round_trip")))
         errors = []
         for source, fetch in sources:
