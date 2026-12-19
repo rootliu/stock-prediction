@@ -301,3 +301,10 @@ numpy>=1.26.0
 `challenger_signal=watch`；非 watch 也不代表信号已验证。
 在原 cron 命令前设置 `GOLD_SHADOW_REVERSAL=0` 可停用实验字段，无须切换模型或更改历史报告。
 参见 [12 月 3 日回测与复现](report/gold_backtest_2026-12-03/review.md)。
+
+### Direct 定时运行与归档（2026-12-19）
+
+- cron 仍使用 `scripts/run_gold_direct_report.sh /tmp/gold-direct-agent`。早间和休市日按最近已收盘沪金交易日 16:00（上海）验证行情，优先使用符合该时点的缓存，不写回较旧数据。它不是纳入后续美盘的盘中预测。
+- 推送仍以本次 `manifest.json` 为准。首日 `watch` 时汇报版会注明观望原因和校准样本量；点预测方向未必是概率最高的方向。不要只抽取点价和百分数。
+- 此输出目录的已完成运行按运行 ID 另存到本机 `.cache/gold-issued/`，成功时保存预测和输入指纹，失败时仅记状态与原因，不代表飞书送达。归档只用于核对，不作为推送或训练来源，不进入 Git。归档失败会提示，但不影响已生成的报告。设置 `GOLD_DIRECT_ARCHIVE_DIR` 可指定独立目录（也适用于其他输出目录），设为 `0` 关闭。清理缓存前请保留此目录。
+- 正式模型不使用实验组合。`scripts/evaluate_gold_reversal.py --pool` 仅在离线配对评分时启用，可用 `--history` 指定更早的 direct CSV 预热。省略两项即为原对照流程。见 [12 月 19 日回测、走势图与复现](report/gold_backtest_2026-12-19/review.md)。

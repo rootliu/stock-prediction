@@ -32,6 +32,39 @@ def encoded(obj):
     return json.dumps(obj, indent=2, ensure_ascii=False, allow_nan=False).encode()
 
 
+def archive_run(run, dest):
+    """Keep completed issues for later scoring even after /tmp is cleared."""
+    raw = (run / "manifest.json").read_bytes()
+    manifest = json.loads(raw)
+    if manifest["run_id"] != run.name or manifest["status"] not in ("ok", "no_forecast"):
+        raise ValueError("invalid or unfinished run")
+    fields = ("run_id", "started_at", "generated_at", "status", "origin", "target_end",
+              "model", "git_commit", "history_key", "reason")
+    entry = {k: manifest[k] for k in fields if k in manifest}
+    entry["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+    if manifest["status"] == "ok":
+        data = (run / Path(manifest["files"]["scenario_json"]).name).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != manifest["sha256"]["scenario_json"]:
+            raise ValueError("scenario checksum mismatch")
+        bundle = json.loads(data)
+        entry.update(scenario_sha256=digest, latest_close=bundle["latest_close"],
+                     input_sha256={k: v["sha256"] for k, v in manifest["input_data"].items()},
+                     predictions=bundle["predictions"])
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / (run.name + ".json")
+    payload = encoded(entry)
+    with tempfile.NamedTemporaryFile(dir=dest) as tmp:
+        tmp.write(payload)
+        tmp.flush()
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            if path.read_bytes() != payload:
+                raise ValueError("archive conflict for " + run.name)
+    return path
+
+
 def history_key(options):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--lookback", type=int, default=240)
@@ -110,6 +143,14 @@ def issue(folder, target=None, options=(), runner=subprocess.run):
                 (folder / alias).unlink(missing_ok=True)
         atomic(run / "manifest.json", encoded(manifest))
         atomic(folder / "manifest.json", encoded(manifest))
+        archive = os.getenv("GOLD_DIRECT_ARCHIVE_DIR")
+        if archive is None and folder == Path("/tmp/gold-direct-agent").resolve():
+            archive = ROOT / ".cache/gold-issued"
+        if archive and archive != "0":
+            try:
+                archive_run(run, Path(archive))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(f"归档失败 {run_id}: {exc}", file=sys.stderr)
         print(f"{manifest['status']} {run}")
         return 0 if manifest["status"] == "ok" else 2
 

@@ -208,11 +208,11 @@ def fetch_cross_market() -> pd.DataFrame:
     return merged.sort_values("date").reset_index(drop=True)
 
 
-def live_frames(skip_cross_market=False):
+def live_frames(skip_cross_market=False, *, as_of_shfe_close=False):
     fetchers = {"shfe": fetch_shfe_au_daily, "comex": fetch_comex_daily, "usdcny": fetch_usdcny_daily}
     if not skip_cross_market:
         fetchers["cross"] = fetch_cross_market
-    return gold_feed.load(fetchers)
+    return gold_feed.load(fetchers, as_of_shfe_close=as_of_shfe_close)
 
 
 def fetch_trade_calendar() -> pd.DatetimeIndex:
@@ -761,6 +761,22 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _direction_note(prediction):
+    if prediction.get("direction_signal") != "watch":
+        return ""
+    reasons = {
+        "missing_classifier": "缺少方向分类结果",
+        "insufficient_calibration_samples": "校准样本不足",
+        "price_probability_disagreement": "点预测与方向概率不一致",
+        "weak_direction_evidence": "方向证据不足",
+    }
+    codes = (prediction.get("confidence_reasons") or "").split("|")
+    parts = [reasons[code] for code in codes if code in reasons]
+    if prediction.get("calibration_count") is not None:
+        parts.append(f"本档校准样本 {prediction['calibration_count']} 例")
+    return "**观望 (watch)** " + ("，".join(parts) + "。" if parts else "")
+
+
 def _write_report_outputs(
     report_dir: str | Path,
     forecast_mode: str,
@@ -859,7 +875,9 @@ def _write_report_outputs(
         md_lines.extend(
             [
                 f"- 最新基准: `{latest_date.strftime('%Y-%m-%d')}` 收盘 `{latest_close:.2f}` 元/克",
-                f"- 首日预测: `{first_pred['date']}` 基础情景 `{first_pred['close']:.2f}` 元/克，方向 `{first_pred['direction']}`，方向估计/评分 `{first_pred['confidence']:.1f}%`（{first_pred.get('confidence_method', 'legacy_score_not_probability')}）",
+                f"- 首日预测: {_direction_note(first_pred)}`{first_pred['date']}` 基础情景 "
+                f"`{first_pred['close']:.2f}` 元/克，点预测方向 `{first_pred['direction']}`，"
+                f"方向估计/评分 `{first_pred['confidence']:.1f}%`（{first_pred.get('confidence_method', 'legacy_score_not_probability')}）",
                 f"- 波动区间: `{first_pred['range_low']:.2f} ~ {first_pred['range_high']:.2f}` 元/克",
             ]
         )
@@ -1067,7 +1085,7 @@ def main(
 
     # ── 1. 获取数据 ──────────────────────────────────────────────────
     print()
-    frames, evidence = live_frames(skip_cross_market)
+    frames, evidence = live_frames(skip_cross_market, as_of_shfe_close=forecast_mode == "direct")
     comex, usdcny = frames["comex"], frames["usdcny"]
     latest_usdcny = float(usdcny["usdcny"].iloc[-1])
 

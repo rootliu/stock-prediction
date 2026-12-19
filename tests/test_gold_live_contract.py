@@ -35,6 +35,60 @@ def fail(*_):
     raise RuntimeError("rate limited")
 
 
+def test_direct_morning_uses_validated_origin_cache_without_downgrading_it(tmp_path):
+    dates = pd.bdate_range(end="2026-12-17", periods=300)
+    batch = pd.DataFrame(dict(date=dates, close=4000.))
+    path = tmp_path / "comex.csv"
+    batch.to_csv(path, index=False)
+    before = path.read_bytes()
+    opts = dict(now=clock("2026-12-18 09:00"), folder=tmp_path, backup=fail)
+    frames, audit = feed.load({"comex": lambda: pytest.fail("unexpected fetch")},
+                              as_of_shfe_close=True, **opts)
+    assert frames["comex"].date.max() == pd.Timestamp("2026-12-16")
+    assert audit["comex"]["as_of"] == "2026-12-17T16:00:00+08:00"
+    assert audit["comex"]["source"] == "cache"
+    assert path.read_bytes() == before
+    batch.iloc[:-1].to_csv(path, index=False)
+    with pytest.raises(feed.FeedError, match="expected 2026-12-17"):
+        feed.load({"comex": fail}, **opts)
+    assert feed.load({"comex": fail}, as_of_shfe_close=True, **opts)[1]["comex"]["source"] == "cache"
+    batch.iloc[:-2].to_csv(path, index=False)
+    with pytest.raises(feed.FeedError, match="expected 2026-12-16"):
+        feed.load({"comex": fail}, as_of_shfe_close=True, **opts)
+    frames, audit = feed.load({"comex": lambda: batch}, as_of_shfe_close=True, **opts)
+    assert audit["comex"]["source"] == "primary"
+    assert frames["comex"].date.max() == pd.Timestamp("2026-12-16")
+
+
+def test_chart_retry_only_on_timeout(monkeypatch):
+    calls = []
+    def timeout(*args, **kwargs):
+        calls.append(args[0])
+        raise feed.requests.Timeout()
+    monkeypatch.setattr(feed.requests, "get", timeout)
+    with pytest.raises(feed.requests.Timeout):
+        feed.chart("comex", clock("2026-12-18 16:00"))
+    assert len(calls) == 2
+    def invalid(*args, **kwargs):
+        calls.append(args[0])
+        raise feed.requests.HTTPError()
+    monkeypatch.setattr(feed.requests, "get", invalid)
+    with pytest.raises(feed.requests.HTTPError):
+        feed.chart("comex", clock("2026-12-18 16:00"))
+    assert len(calls) == 3
+
+
+def test_watch_summary_explains_price_probability_conflict(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
+    from run_gold_analysis import _direction_note
+    pred = dict(direction_signal="watch", calibration_count=27,
+                confidence_reasons="price_probability_disagreement|weak_direction_evidence")
+    note = _direction_note(pred)
+    assert "观望" in note and "点预测与方向概率不一致" in note and "27 例" in note
+    assert not _direction_note({"direction_signal": "supported"})
+    assert not _direction_note({})
+
+
 def test_same_instrument_backup_fresh_cache_and_per_field_staleness(tmp_path):
     dates = pd.bdate_range(end="2026-11-23", periods=300)
     batch = pd.DataFrame(dict(date=dates, vix=16., dxy=90., us10y=4.))
@@ -68,14 +122,16 @@ def test_shadow_cannot_use_future_labels_or_same_session_us_close():
     assert a == b and a["mature_n"] == 6 and a["point"] == 100
 
 
-def test_failed_rerun_cannot_publish_old_prices_or_change_receipt(tmp_path):
+def test_failed_rerun_cannot_publish_old_prices_or_change_receipt(tmp_path, monkeypatch):
+    archive = tmp_path / "archive"
+    monkeypatch.setenv("GOLD_DIRECT_ARCHIVE_DIR", str(archive))
     seen = []
     def success(cmd, **kwargs):
         run = Path(cmd[-1])
         seen.append(json.loads((run.parents[1] / "manifest.json").read_text())["status"])
         path = run / "gold_direct_scenario_test.json"
         path.write_text(json.dumps(dict(predictions=[{"close": 42}], latest_date="2026-11-20",
-                                        input_data=dict.fromkeys(feed.FIELDS, {"source": "primary"}))))
+                                        latest_close=41, input_data=dict.fromkeys(feed.FIELDS, {"sha256": "abc"}))))
         for ext in ("md", "csv", "png"):
             path.with_suffix("." + ext).write_bytes(b"example")
         return SimpleNamespace(returncode=0)
@@ -87,6 +143,12 @@ def test_failed_rerun_cannot_publish_old_prices_or_change_receipt(tmp_path):
     assert pub.issue(tmp_path, "2026-11-26", runner=lambda *a, **k: SimpleNamespace(returncode=1)) == 2
     last = json.loads((tmp_path / "manifest.json").read_bytes())
     assert last["status"] == "no_forecast" and last["run_id"] != first["run_id"]
+    assert len(list(archive.glob("*.json"))) == 2
+    failed = json.loads((archive / (last["run_id"] + ".json")).read_bytes())
+    assert failed["status"] == "no_forecast" and "predictions" not in failed
+    scenario = tmp_path / first["files"]["scenario_json"]
+    stored = pub.archive_run(scenario.parent, archive)
+    assert json.loads(stored.read_bytes())["predictions"] == [{"close": 42}]
     assert not list(tmp_path.glob("scenario.*"))
     assert (tmp_path / first["files"]["scenario_json"]).exists()
     assert not list(tmp_path.rglob("delivery.json"))
@@ -94,6 +156,13 @@ def test_failed_rerun_cannot_publish_old_prices_or_change_receipt(tmp_path):
     pub.acknowledge(tmp_path, first["run_id"], "test-receipt")
     with pytest.raises(ValueError):
         pub.acknowledge(tmp_path, first["run_id"], "another")
+    stored.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="conflict"):
+        pub.archive_run(scenario.parent, archive)
+    assert stored.read_bytes() == b"{}"
+    scenario.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="checksum"):
+        pub.archive_run(scenario.parent, archive)
 
 
 def test_daily_live_retires_output_on_unexpected_failure(tmp_path, monkeypatch):

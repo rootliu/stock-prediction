@@ -11,6 +11,8 @@ import numpy as np
 import pandas as pd
 import requests
 
+from .market_availability import daily_cutoff
+
 
 class FeedError(RuntimeError):
     pass
@@ -78,9 +80,16 @@ def chart(name, now=None):
     now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     frames = []
     for col, symbol in SYMBOLS[name].items():
-        response = requests.get("https://query2.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe=""),
-                                params={"period1": 1672531200, "period2": int(now.timestamp()),
-                                        "interval": "1d"}, headers={"User-Agent": "Mozilla/5.0"}, timeout=(5, 15))
+        url = "https://query2.finance.yahoo.com/v8/finance/chart/" + quote(symbol, safe="")
+        params = {"period1": 1672531200, "period2": int(now.timestamp()), "interval": "1d"}
+        # Retry just the timed-out symbol, not the entire cross-market batch.
+        for attempt in range(2):
+            try:
+                response = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=(5, 15))
+                break
+            except requests.Timeout:
+                if attempt:
+                    raise
         response.raise_for_status()
         result = response.json()["chart"]["result"][0]
         meta = result["meta"]
@@ -94,6 +103,9 @@ def chart(name, now=None):
 
 def checked(name, raw, now):
     df = raw.copy()
+    missing = {"date", *FIELDS[name]} - set(df.columns)
+    if missing:
+        raise FeedError(f"{name}: missing columns {sorted(missing)}")
     df["date"] = pd.to_datetime(df["date"], errors="raise").dt.normalize()
     if df.date.isna().any() or df.date.duplicated().any():
         raise FeedError(f"{name}: missing/duplicate session")
@@ -121,8 +133,10 @@ def checked(name, raw, now):
     return df, cutoffs
 
 
-def load(fetchers, *, now=None, folder=None, backup=None):
-    now = pd.Timestamp.now(tz="Asia/Shanghai") if now is None else now
+def load(fetchers, *, now=None, folder=None, backup=None, as_of_shfe_close=False):
+    now = pd.Timestamp.now(tz="Asia/Shanghai") if now is None else pd.Timestamp(now).tz_convert("Asia/Shanghai")
+    cutoff = daily_cutoff(expected(now, "shfe")) if as_of_shfe_close else now
+    replay = cutoff.date() < now.date()
     folder = cache_dir() if folder is None else folder
     folder.mkdir(parents=True, exist_ok=True)
     frames, evidence = {}, {}
@@ -130,22 +144,24 @@ def load(fetchers, *, now=None, folder=None, backup=None):
         path = folder / (name + ".csv")
         sources = [("primary", fn)]
         if name in SYMBOLS:
-            sources.append(("yahoo-chart", lambda: chart(name, now) if backup is None else backup(name)))
-        sources.append(("cache", lambda: pd.read_csv(path, float_precision="round_trip")))
+            sources.append(("yahoo-chart", lambda: chart(name, cutoff) if backup is None else backup(name)))
+        # A morning rerun needs the previous SHFE close, not the subsequent US session.
+        cache = ("cache", lambda: pd.read_csv(path, float_precision="round_trip"))
+        sources.insert(0 if replay else len(sources), cache)
         errors = []
         for source, fetch in sources:
             try:
-                df, cutoffs = checked(name, fetch(), now)
+                df, cutoffs = checked(name, fetch(), cutoff)
             except Exception as exc:
                 errors.append(f"{source}: {type(exc).__name__}: {str(exc)[:200]}")
                 continue
             payload = df.to_csv(index=False).encode()
-            if source != "cache":
+            if source != "cache" and not replay:
                 with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
                     stream.write(payload)
                 os.replace(stream.name, path)
             frames[name] = df
-            evidence[name] = dict(source=source, cutoffs=cutoffs, rows=len(df),
+            evidence[name] = dict(source=source, cutoffs=cutoffs, rows=len(df), as_of=cutoff.isoformat(),
                                   sha256=hashlib.sha256(payload).hexdigest(), fallback_reasons=errors)
             break
         else:
