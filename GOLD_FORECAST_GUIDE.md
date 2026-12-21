@@ -308,3 +308,17 @@ numpy>=1.26.0
 - 推送仍以本次 `manifest.json` 为准。首日 `watch` 时汇报版会注明观望原因和校准样本量；点预测方向未必是概率最高的方向。不要只抽取点价和百分数。
 - 此输出目录的已完成运行按运行 ID 另存到本机 `.cache/gold-issued/`，成功时保存预测和输入指纹，失败时仅记状态与原因，不代表飞书送达。归档只用于核对，不作为推送或训练来源，不进入 Git。归档失败会提示，但不影响已生成的报告。设置 `GOLD_DIRECT_ARCHIVE_DIR` 可指定独立目录（也适用于其他输出目录），设为 `0` 关闭。清理缓存前请保留此目录。
 - 正式模型不使用实验组合。`scripts/evaluate_gold_reversal.py --pool` 仅在离线配对评分时启用，可用 `--history` 指定更早的 direct CSV 预热。省略两项即为原对照流程。见 [12 月 19 日回测、走势图与复现](report/gold_backtest_2026-12-19/review.md)。
+
+### Direct 方向对照（2026-12-21）
+
+原定时命令不变。成功的 direct 报告默认在 Markdown 中增加“方向对照（实验，全部观望）”，
+在 JSON 的 `predictions[]` 和 CSV 中附加 `compass_*` 字段。只用于观察，推送时不得覆盖
+正式点价、方向、`confidence`、`direction_signal` 或情景预测，不要把方向相反解释为交易信号。
+
+- `compass_state` 为半年趋势、异常波动后暂时反转或历史不足。`compass_rule` 是校准前方向（涨 1、跌 -1、未定 0）。
+- `compass_up/down/flat` 和 `compass_rule_probability` 取值 0 至 1，后者是初判方向的概率，无初判时为空。`compass_conflict` 表示相反方向的概率更高。
+- `compass_direction` 是校准后概率最高的类别，`compass_confidence` 是对应百分数（0 至 100），最高并列时为 `undecided` 和空值。与正式点价方向的信心不是同一口径。
+- `compass_exposure` 为历史折算权重，不是独立样本数。`compass_close` 为实验点价，`compass_signal` 固定为 `watch`。
+
+在原命令前加 `GOLD_SHADOW_COMPASS=0` 可单独关闭，与 `GOLD_SHADOW_REVERSAL` 互不影响。
+见 [配对回测、校准反向分析及复现](report/gold_direction_2026-12-21/review.md)。

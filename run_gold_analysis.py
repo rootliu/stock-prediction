@@ -49,7 +49,7 @@ from models.event_sentiment import (
 )
 from models.volatility_regime import compute_regime_info
 from models.market_regime import compute_market_regime, format_regime_report
-from models import gold_feed, gold_reversal, gold_shadow
+from models import gold_compass, gold_feed, gold_reversal, gold_shadow
 
 TROY_OZ_TO_GRAM = 31.1035
 _TRADE_CALENDAR_CACHE: pd.DatetimeIndex | None = None
@@ -801,6 +801,7 @@ def _write_report_outputs(
     scenario_json = output_dir / f"{prefix}.json"
     if forecast_mode == "direct":
         predictions = gold_reversal.annotate(daily_df, latest_date, predictions)
+        predictions = gold_compass.annotate(daily_df, latest_date, predictions)
 
     scenario_rows = scenario_bundle.get("scenario_rows", []) if scenario_bundle else []
     scenario_frame = pd.DataFrame(scenario_rows)
@@ -833,7 +834,7 @@ def _write_report_outputs(
                 "close": row["close"],
                 "direction": row["direction"],
                 "confidence": row["confidence"],
-                **{k: v for k, v in row.items() if k.startswith("challenger_")},
+                **{k: v for k, v in row.items() if k.startswith(("challenger_", "compass_"))},
                 **{key: row.get(key) for key in (
                     "up_probability", "down_probability", "flat_probability", "direction_signal",
                     "confidence_low", "confidence_high", "calibration_count", "confidence_method",
@@ -919,6 +920,28 @@ def _write_report_outputs(
                 "",
             ]
         )
+    if "compass_direction" in pred_frame:
+        md_lines.extend([
+            "### 方向对照（实验，全部观望）",
+            "",
+            "按半年趋势初判，遇到异常波动时临时假设反转。只用该期限已到期的历史结果校准概率，"
+            "初判过去错得更多时，校准后可能反向。并列最高记为未定。折算权重不是独立样本数，不替换正式预测。",
+            "",
+            "| 日期 | 状态 | 初判 | 最高概率方向 | 涨 | 跌 | 平 | 折算权重 |",
+            "|---|---|---|---|---:|---:|---:|---:|",
+        ])
+        states = {"trend": "趋势", "reversal": "反转", "insufficient": "历史不足"}
+        labels = {"down": "跌", "flat": "平", "up": "涨", "undecided": "未定"}
+        rules = {-1: "跌", 0: "未定", 1: "涨"}
+        for row in predictions:
+            conflict = "（反向）" if row["compass_conflict"] else ""
+            md_lines.append(
+                f"| {row['date']} | {states[row['compass_state']]} | {rules[row['compass_rule']]} "
+                f"| {labels[row['compass_direction']]}{conflict} "
+                f"| {row['compass_up']:.1%} | {row['compass_down']:.1%} | {row['compass_flat']:.1%} "
+                f"| {row['compass_exposure']:.2f} |"
+            )
+        md_lines.append("")
     md_lines.extend(
         [
             "### 方向概率解释",
@@ -955,7 +978,7 @@ def _write_report_outputs(
         ]
     )
     if predictions:
-        md_lines.append(pred_frame.to_markdown(index=False))
+        md_lines.append(pred_frame.loc[:, ~pred_frame.columns.str.startswith("compass_")].to_markdown(index=False))
         md_lines.append("")
     if scenario_frame is not None and not scenario_frame.empty:
         md_lines.extend(
