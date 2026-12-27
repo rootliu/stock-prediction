@@ -246,11 +246,13 @@ def build_future_trade_dates(
             "calendar_source": "none",
         }
 
-    if last_trade_date.year == target_end_ts.year == 2026:
+    years = {last_trade_date.year, target_end_ts.year}
+    if years <= gold_feed.SHFE_BREAKS.keys():
         dates = pd.date_range(last_trade_date + pd.Timedelta(days=1), target_end_ts)
         dates = dates[[gold_feed.session(d, "shfe") for d in dates]]
+        calendar_years = "_".join(str(year) for year in sorted(years))
         return dates, {"target_end": target_end_ts, "target_end_is_trade_day": target_end_ts in dates,
-                       "calendar_source": "SHFE_official_2026"}
+                       "calendar_source": f"SHFE_official_{calendar_years}"}
     target_end_is_trade_day = False
     try:
         trade_calendar = fetch_trade_calendar()

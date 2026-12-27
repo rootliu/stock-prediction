@@ -52,7 +52,7 @@ git clone git@github.com:rootliu/stock-prediction.git /srv/gold/app
 cd /srv/gold/app
 python3 -m venv .venv && .venv/bin/pip install -r ml-service/requirements.txt
 
-# 1) 自检：19 项测试，全部应通过
+# 1) 自检：全部测试应通过
 .venv/bin/python -m pytest tests -q
 
 # 2) 离线干跑：不联网、不推送，验证产物格式
@@ -118,6 +118,15 @@ Yahoo 会在高频请求下限流（`YFRateLimitError`），新浪偶发 TLS 断
 - 数据不足时退出并写数据告警；不发布旧价格或旧图。当年的交易日历必须已配置。
 
 首次部署请先手动跑一次 `--live` 建立缓存，之后再交给 cron。
+
+### 交易日历与跨年
+
+`ml-service/models/gold_feed.py` 按年份保存已核验的休市日；当前支持 **2026、2027 年**。2027 年 SHFE 休市日依据上期所 2026-12-18 发布的〔2026〕302 号公告，美股指数休市日依据 NYSE 官方日历：
+
+- SHFE：<https://www.shfe.com.cn/publicnotice/notice/202612/t20261218_834543.html>
+- NYSE：<https://www.nyse.com/markets/hours-calendars>
+
+跨年预测会直接按已核验日历生成目标交易日，不依赖新浪交易日历是否已扩展到下一年，也不会把周末或节假日算作交易日。未配置年份仍会报 `No verified live calendar` 并以退出码 2 中止，禁止简单按工作日猜测。新增年份时应同步更新 `SHFE_BREAKS`、`US_INDEX_BREAKS` 和 `tests/test_gold_live_contract.py` 的节假日及跨年测试。
 
 ### 版本与闸门
 

@@ -19,9 +19,19 @@ class FeedError(RuntimeError):
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SHFE_BREAKS = (("01-01", "01-03"), ("02-15", "02-23"), ("04-04", "04-06"),
-               ("05-01", "05-05"), ("06-19", "06-21"), ("09-25", "09-27"), ("10-01", "10-07"))
-US_INDEX_BREAKS = set("01-01 01-19 02-16 04-03 05-25 06-19 07-03 09-07 11-26 12-25".split())
+# SHFE 2027 closures: exchange notice 2026-12-18, announcement 302.
+# https://www.shfe.com.cn/publicnotice/notice/202612/t20261218_834543.html
+SHFE_BREAKS = {
+    2026: (("01-01", "01-03"), ("02-15", "02-23"), ("04-04", "04-06"),
+           ("05-01", "05-05"), ("06-19", "06-21"), ("09-25", "09-27"), ("10-01", "10-07")),
+    2027: (("01-01", "01-03"), ("02-05", "02-13"), ("04-03", "04-05"),
+           ("05-01", "05-05"), ("06-09", "06-09"), ("09-15", "09-15"), ("10-01", "10-07")),
+}
+# US index closures follow the NYSE holiday calendar.
+US_INDEX_BREAKS = {
+    2026: set("01-01 01-19 02-16 04-03 05-25 06-19 07-03 09-07 11-26 12-25".split()),
+    2027: set("01-01 01-18 02-15 03-26 05-31 06-18 07-05 09-06 11-25 12-24".split()),
+}
 FIELDS = {"shfe": ["open", "high", "low", "close", "volume"], "comex": ["close"],
           "usdcny": ["usdcny"], "cross": ["dxy", "us10y", "vix"]}
 SYMBOLS = {"comex": {"close": "GC=F"}, "usdcny": {"usdcny": "USDCNY=X"},
@@ -33,15 +43,20 @@ def cache_dir():
 
 
 def session(day, market):
-    if day.year != 2026:
+    if market == "shfe":
+        if day.year not in SHFE_BREAKS:
+            raise FeedError(f"No verified live calendar for {day.year}: {market}")
+        if day.weekday() >= 5:
+            return False
+        md = day.strftime("%m-%d")
+        return not any(a <= md <= b for a, b in SHFE_BREAKS[day.year])
+    if day.year not in US_INDEX_BREAKS:
         raise FeedError(f"No verified live calendar for {day.year}: {market}")
     md = day.strftime("%m-%d")
     if day.weekday() >= 5:
         return False
-    if market == "shfe":
-        return not any(a <= md <= b for a, b in SHFE_BREAKS)
     if market in ("vix", "us10y"):
-        return md not in US_INDEX_BREAKS
+        return md not in US_INDEX_BREAKS[day.year]
     # A shortened futures/FX session is not an equity-market closure. If an
     # uncertain weekday has no completed quote, abstain rather than bless stale data.
     return md not in ("01-01", "12-25")

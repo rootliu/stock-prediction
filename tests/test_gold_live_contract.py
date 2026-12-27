@@ -25,10 +25,35 @@ def test_closed_sessions_not_partial_bars():
     assert feed.expected(clock("2026-11-27 08:01"), "comex") == pd.Timestamp("2026-11-26")
     assert feed.expected(clock("2026-11-25 07:59"), "comex") == pd.Timestamp("2026-11-23")
     with pytest.raises(feed.FeedError, match="calendar"):
-        feed.expected(clock("2027-02-01 20:00"), "shfe")
+        feed.expected(clock("2028-02-01 20:00"), "shfe")
     assert feed.target_after(feed.expected(clock("2026-11-23 09:00"), "shfe")) == "2026-11-25"
     with pytest.raises(ValueError):
         feed.target_after(pd.Timestamp("2026-11-20"), -1)
+
+
+def test_2027_exchange_holidays():
+    closed_shfe = ("2027-01-01", "2027-02-05", "2027-02-12", "2027-04-05",
+                   "2027-05-05", "2027-06-09", "2027-09-15", "2027-10-07")
+    open_shfe = ("2027-01-04", "2027-02-15", "2027-04-06", "2027-05-06",
+                 "2027-06-10", "2027-09-16", "2027-10-08")
+    assert all(not feed.session(pd.Timestamp(day), "shfe") for day in closed_shfe)
+    assert all(feed.session(pd.Timestamp(day), "shfe") for day in open_shfe)
+    assert feed.expected(clock("2027-02-08 20:00"), "shfe") == pd.Timestamp("2027-02-04")
+    closed_us = ("2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31",
+                 "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24")
+    assert all(not feed.session(pd.Timestamp(day), "vix") for day in closed_us)
+
+
+def test_cross_year_horizon_uses_verified_shfe_calendar(monkeypatch):
+    assert feed.target_after(pd.Timestamp("2026-12-25"), 5) == "2027-01-04"
+    monkeypatch.syspath_prepend(str(ROOT))
+    from run_gold_analysis import build_future_trade_dates
+    future, meta = build_future_trade_dates(pd.Timestamp("2026-12-25"), "2027-01-04")
+    assert list(future.strftime("%Y-%m-%d")) == [
+        "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-04",
+    ]
+    assert meta["target_end_is_trade_day"]
+    assert meta["calendar_source"] == "SHFE_official_2026_2027"
 
 
 def fail(*_):

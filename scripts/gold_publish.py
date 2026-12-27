@@ -93,11 +93,11 @@ def issue(folder, target=None, options=(), runner=subprocess.run):
         try:
             import pandas as pd
             sys.path.insert(0, str(ROOT / "ml-service"))
-            from models.gold_feed import target_after, expected
+            from models.gold_feed import SHFE_BREAKS, target_after, expected
             target = target or target_after(expected(pd.Timestamp.now(tz="Asia/Shanghai"), "shfe"))
             if "--skip-cross-market" in options:
                 raise ValueError("正式 direct 报告需要全部跨市场输入；仅诊断时请去掉 --report-dir")
-            if pd.Timestamp(target).year != 2026:
+            if pd.Timestamp(target).year not in SHFE_BREAKS:
                 raise ValueError("目标年份未配置正式交易日历")
             manifest["target_end"] = target
             manifest["git_commit"] = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
