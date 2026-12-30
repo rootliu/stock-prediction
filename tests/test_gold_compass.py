@@ -19,6 +19,7 @@ def daily():
 
 def test_maturity_window_and_future_invariance(daily, monkeypatch):
     monkeypatch.delenv("GOLD_SHADOW_COMPASS", raising=False)
+    monkeypatch.delenv("GOLD_SHADOW_COMPASS_V2", raising=False)
     hist = model.prepare(daily)
     assert model.estimate(hist, daily.date[129], 10)["compass_exposure"] == 0
     assert model.estimate(hist, daily.date[130], 10)["compass_exposure"] == .1
@@ -33,6 +34,9 @@ def test_maturity_window_and_future_invariance(daily, monkeypatch):
     daily.loc[daily.date > origin, "close"] = 100.
     assert model.estimate(model.prepare(daily), origin, 10) == before
     row = dict(model_details={"horizon_days": 10})
+    guarded = model.guarded(before, daily.close[400])
+    assert model.annotate(daily, origin, [row]) == [dict(row, **before, **guarded)]
+    monkeypatch.setenv("GOLD_SHADOW_COMPASS_V2", "0")
     assert model.annotate(daily, origin, [row]) == [dict(row, **before)]
 
 
@@ -54,6 +58,70 @@ def test_short_history_no_forced_direction(daily):
     assert a["compass_direction"] == "undecided" and a["compass_confidence"] is None
     assert a["compass_down"] == a["compass_up"] == .475
     assert a["compass_rule_probability"] is None and not a["compass_conflict"]
+    guard = model.guarded(a, daily.close[90])
+    assert guard["compass_v2_direction"] == "undecided" and guard["compass_v2_neutral"]
+    assert guard["compass_v2_confidence"] is None
+    assert guard["compass_v2_close"] == daily.close[90]
+
+
+def test_copy_on_write_history(daily):
+    with pd.option_context("mode.copy_on_write", True):
+        history = model.prepare(daily)
+    assert not history.side[:model.TREND].any()
+    assert history.side.flags.writeable
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("support", [.3, .45, .6])
+def test_guard_preserves_rule_and_flat_mass(side, support):
+    down, up = (support, .9 - support) if side < 0 else (.9 - support, support)
+    base = dict(compass_rule=side, compass_down=down, compass_up=up, compass_flat=.1,
+                compass_close=1000 + np.sign(up - down), compass_conflict=support < .45)
+    result = model.guarded(base, 1000.)
+    assert result["compass_v2_direction"] == ("up" if side > 0 else "down")
+    assert result["compass_v2_signal"] == "watch"
+    assert result["compass_v2_flat"] == .1
+    assert result["compass_v2_up"] + result["compass_v2_down"] == pytest.approx(.9)
+    assert result["compass_v2_neutral"] is (support <= .45)
+    assert result["compass_v2_confidence"] == max(45., support * 100)
+    assert result["compass_v2_close"] == (1000 if support <= .45 else base["compass_close"])
+
+
+def test_offline_guard_matches_live_and_expiry_is_causal(daily, monkeypatch):
+    monkeypatch.setenv("GOLD_SHADOW_COMPASS", "1")
+    monkeypatch.setenv("GOLD_SHADOW_COMPASS_V2", "1")
+    daily.loc[390:, "close"] += 100
+    origin = daily.date[395]
+    live = model.annotate(daily, origin, [dict(model_details={"horizon_days": 10})])[0]
+    rows = pd.DataFrame([dict(origin_date=origin, horizon=10, origin_close=daily.close[395],
+                              **model.estimate(model.prepare(daily), origin, 10))])
+    guarded = ev.add_guards(daily, rows)
+    for key, value in live.items():
+        if key.startswith("compass_v2_"):
+            assert guarded.at[0, key] == value
+    assert guarded.at[0, "compass_v2_direction"] == "down"
+    assert guarded.at[0, "expiry_direction"] == "up"
+    daily.loc[daily.date > origin, "close"] = 100.
+    pd.testing.assert_frame_equal(guarded, ev.add_guards(daily, rows))
+    with pytest.raises(ValueError, match="lifetime"):
+        model.prepare(daily, shock_sessions=0)
+
+
+def test_reliability_uses_declared_side_and_unrounded_bands():
+    p = np.array([.4999, .5, .55, .6, .7, .45])
+    data = pd.DataFrame(dict(
+        target_date=pd.bdate_range("2026-01-02", periods=len(p)), horizon=2,
+        origin_close=100., actual_close=101., actual_delta=1., compass_close=100.,
+        compass_down=.9 - p, compass_up=p, compass_flat=.1,
+        compass_v2_direction=["up"] * 5 + ["undecided"], compass_v2_close=100.,
+        compass_v2_up=p, compass_v2_down=.9 - p, compass_v2_flat=.1))
+    groups = ev.reliability(data)
+    tiers = groups[(groups.model == "compass_v2") & (groups.horizon == "1-3")]
+    assert tiers.tier.tolist() == ["<50", "50-55", "55-60", "60-70", "70+"]
+    assert tiers.n.tolist() == tiers.hits.tolist() == [1] * 5
+    scores = ev.score(data, *list(ev.models(data))[-1])
+    assert scores["direction_hits"] == 5 and scores["sign_hits"] == 0
+    assert scores["direction_accuracy"] == pytest.approx(5 / 6)
 
 
 def test_reversed_calibration_preserves_rule_probability(daily):
@@ -100,13 +168,19 @@ def test_direct_report_and_rollback(daily, monkeypatch, tmp_path):
     row = dict(date="2025-01-01", close=1300., confidence=45., direction="up",
                direction_signal="watch", range_low=1290., range_high=1310.,
                model_details={"horizon_days": 1})
-    for enabled in (True, False):
+    for enabled, v2 in ((True, True), (True, False), (False, True)):
         monkeypatch.setenv("GOLD_SHADOW_COMPASS", str(int(enabled)))
+        monkeypatch.setenv("GOLD_SHADOW_COMPASS_V2", str(int(v2)))
         files = _write_report_outputs(tmp_path, "direct", daily.date.iloc[-1], daily.close.iloc[-1],
                                       daily, [row], None, None, None)
         pred = json.loads(Path(files["scenario_json"]).read_text())["predictions"][0]
         assert ("compass_direction" in pred) is enabled
-        assert ("compass_direction" in pd.read_csv(files["scenario_csv"])) is enabled
-        assert ("方向对照（实验" in Path(files["report_md"]).read_text()) is enabled
+        csv = pd.read_csv(files["scenario_csv"])
+        md = Path(files["report_md"]).read_text()
+        assert ("compass_direction" in csv) is enabled
+        assert ("方向对照（实验" in md) is enabled
+        assert ("compass_v2_direction" in pred) is (enabled and v2)
+        assert ("compass_v2_direction" in csv) is (enabled and v2)
+        assert ("方向与信心分离" in md) is (enabled and v2)
         assert {k: v for k, v in pred.items() if not k.startswith("compass_")} == row
         assert "compass_direction" not in row

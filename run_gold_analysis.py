@@ -944,6 +944,26 @@ def _write_report_outputs(
                 f"| {row['compass_exposure']:.2f} |"
             )
         md_lines.append("")
+    if "compass_v2_direction" in pred_frame:
+        md_lines.extend([
+            "### 方向与信心分离（V2 实验，全部观望）",
+            "",
+            "方向保留初判。历史证据与初判冲突时，涨跌概率等分剩余概率，实验点价回到基准价。"
+            "信心是初判一侧的概率，不是命中保证；涨跌等概率时没有方向优势。正式预测不变。",
+            "",
+            "| 日期 | 初判 | 信心 | 涨 | 跌 | 平 | 证据 | 实验点价 |",
+            "|---|---|---:|---:|---:|---:|---|---:|",
+        ])
+        for row in predictions:
+            confidence = row["compass_v2_confidence"]
+            display = "未定" if confidence is None else f"{confidence:.1f}%"
+            evidence = "冲突收平" if row["compass_conflict"] else "中性" if row["compass_v2_neutral"] else "同向"
+            md_lines.append(
+                f"| {row['date']} | {labels[row['compass_v2_direction']]} | {display} "
+                f"| {row['compass_v2_up']:.1%} | {row['compass_v2_down']:.1%} | {row['compass_v2_flat']:.1%} "
+                f"| {evidence} | {row['compass_v2_close']:.2f} |"
+            )
+        md_lines.append("")
     md_lines.extend(
         [
             "### 方向概率解释",

@@ -56,6 +56,22 @@ def test_cross_year_horizon_uses_verified_shfe_calendar(monkeypatch):
     assert meta["calendar_source"] == "SHFE_official_2026_2027"
 
 
+def test_default_forecast_spans_year_end(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
+    from run_gold_analysis import build_future_trade_dates
+
+    assert feed.target_after("2026-12-29") == "2027-01-04"
+    assert feed.target_after("2027-02-04", 1) == "2027-02-15"
+    assert feed.expected(clock("2027-01-04 09:00"), "shfe") == pd.Timestamp("2026-12-31")
+    assert feed.expected(clock("2027-01-19 08:00"), "vix") == pd.Timestamp("2027-01-15")
+    assert feed.expected(clock("2027-01-19 08:00"), "comex") == pd.Timestamp("2027-01-18")
+    dates, info = build_future_trade_dates(pd.Timestamp("2026-12-30"), feed.target_after("2026-12-30"))
+    assert dates.strftime("%Y-%m-%d").tolist() == ["2026-12-31", "2027-01-04", "2027-01-05"]
+    assert info["calendar_source"] == "SHFE_official_2026_2027"
+    with pytest.raises(feed.FeedError, match="calendar"):
+        feed.target_after("2027-12-31")
+
+
 def fail(*_):
     raise RuntimeError("rate limited")
 
@@ -160,12 +176,12 @@ def test_failed_rerun_cannot_publish_old_prices_or_change_receipt(tmp_path, monk
         for ext in ("md", "csv", "png"):
             path.with_suffix("." + ext).write_bytes(b"example")
         return SimpleNamespace(returncode=0)
-    assert pub.issue(tmp_path, "2026-11-26", runner=success) == 0
+    assert pub.issue(tmp_path, "2027-01-04", runner=success) == 0
     first = json.loads((tmp_path / "manifest.json").read_text())
     assert seen == ["running"] and first["status"] == "ok"
     for key, rel in first["files"].items():
         assert hashlib.sha256((tmp_path / rel).read_bytes()).hexdigest() == first["sha256"][key]
-    assert pub.issue(tmp_path, "2026-11-26", runner=lambda *a, **k: SimpleNamespace(returncode=1)) == 2
+    assert pub.issue(tmp_path, "2027-01-04", runner=lambda *a, **k: SimpleNamespace(returncode=1)) == 2
     last = json.loads((tmp_path / "manifest.json").read_bytes())
     assert last["status"] == "no_forecast" and last["run_id"] != first["run_id"]
     assert len(list(archive.glob("*.json"))) == 2
@@ -222,5 +238,6 @@ def test_history_requires_same_configuration_and_pre_target_issue(tmp_path, monk
 
 
 def test_incomplete_formal_report_is_rejected_without_running_model(tmp_path):
+    assert pub.issue(tmp_path, "2028-01-04", runner=lambda *a, **k: pytest.fail("ran model")) == 2
     assert pub.issue(tmp_path, "2026-11-26", ["--skip-cross-market"]) == 2
     assert json.loads((tmp_path / "manifest.json").read_text())["status"] == "no_forecast"

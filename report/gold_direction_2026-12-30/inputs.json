@@ -1,0 +1,44 @@
+{
+  "shfe": {
+    "source": "primary",
+    "cutoffs": {
+      "open": "2026-12-30",
+      "high": "2026-12-30",
+      "low": "2026-12-30",
+      "close": "2026-12-30",
+      "volume": "2026-12-30"
+    },
+    "rows": 4623,
+    "as_of": "2026-12-30T16:00:00+08:00",
+    "sha256": "9a193b61e83ced15a5462804f325e9ecce1b7222da244699c2293867cabc522a"
+  },
+  "comex": {
+    "source": "yahoo-chart",
+    "cutoffs": {
+      "close": "2026-12-29"
+    },
+    "rows": 1004,
+    "as_of": "2026-12-30T16:00:00+08:00",
+    "sha256": "287851b6e6f624bf8f9fc38f06cb63cf350af1a7613d41ee772fd115376952ed"
+  },
+  "usdcny": {
+    "source": "yahoo-chart",
+    "cutoffs": {
+      "usdcny": "2026-12-29"
+    },
+    "rows": 1036,
+    "as_of": "2026-12-30T16:00:00+08:00",
+    "sha256": "2ae4c513f025fd1ed501832c759086592aa57bf15a245a1fd4d7afe34b09bc97"
+  },
+  "cross": {
+    "source": "yahoo-chart",
+    "cutoffs": {
+      "dxy": "2026-12-29",
+      "us10y": "2026-12-29",
+      "vix": "2026-12-29"
+    },
+    "rows": 1006,
+    "as_of": "2026-12-30T16:00:00+08:00",
+    "sha256": "73687467851e326b349d914f517ce0c779784d665ffbecd407f54d00def5ebba"
+  }
+}

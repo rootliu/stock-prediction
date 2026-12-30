@@ -21,8 +21,10 @@ class History:
     shock: np.ndarray
 
 
-def prepare(daily):
+def prepare(daily, *, shock_sessions=10):
     """All rolling features end at or before their own row, even in batch replay."""
+    if isinstance(shock_sessions, bool) or not isinstance(shock_sessions, int) or shock_sessions < 1:
+        raise ValueError("expected positive shock lifetime")
     dates = pd.DatetimeIndex(pd.to_datetime(daily["date"])).normalize()
     close = daily["close"].to_numpy(float)
     if dates.hasnans or dates.has_duplicates or not dates.is_monotonic_increasing:
@@ -33,9 +35,11 @@ def prepare(daily):
     # Measure the five-session move against volatility BEFORE those sessions.
     sigma = log_price.diff().rolling(20).std().shift(5).clip(lower=.001)
     z = log_price.diff(5) / (sigma * np.sqrt(5))
-    event = np.sign(z.where(z.abs() >= 2)).ffill(limit=9)
+    event = np.sign(z.where(z.abs() >= 2))
+    if shock_sessions > 1:
+        event = event.ffill(limit=shock_sessions - 1)
     trend = np.sign(log_price.diff(TREND))
-    side = (-event).fillna(trend).fillna(0).to_numpy()
+    side = (-event).fillna(trend).fillna(0).to_numpy(copy=True)
     side[:TREND] = 0
     return History(dates, close, side, event.notna().to_numpy())
 
@@ -82,8 +86,34 @@ def estimate(history, origin, horizon):
     )
 
 
+def guarded(baseline, origin_close):
+    """Keep the ex-ante rule separate from the posterior and the price estimate."""
+    side = baseline["compass_rule"]
+    down, flat, up = (baseline["compass_" + key] for key in ("down", "flat", "up"))
+    # Project conflicting odds onto the neutral boundary without reallocating flat mass.
+    if baseline["compass_conflict"]:
+        down = up = (1 - flat) / 2
+    neutral = down == up
+    support = (up if side > 0 else down) if side else None
+    return dict(
+        compass_v2_method="trend_shock_guard_v2",
+        compass_v2_direction={-1: "down", 0: "undecided", 1: "up"}[side],
+        compass_v2_down=down, compass_v2_flat=flat, compass_v2_up=up,
+        compass_v2_confidence=None if support is None else round(100 * support, 1),
+        compass_v2_neutral=neutral,
+        compass_v2_close=float(origin_close) if neutral else baseline["compass_close"],
+        compass_v2_signal="watch",
+    )
+
+
 def annotate(daily, origin, rows):
     if not rows or os.environ.get("GOLD_SHADOW_COMPASS", "1") == "0":
         return rows
     hist = prepare(daily.loc[pd.to_datetime(daily["date"]) <= pd.Timestamp(origin)])
-    return [dict(row, **estimate(hist, origin, row["model_details"]["horizon_days"])) for row in rows]
+    output = []
+    for row in rows:
+        baseline = estimate(hist, origin, row["model_details"]["horizon_days"])
+        if os.environ.get("GOLD_SHADOW_COMPASS_V2", "1") != "0":
+            baseline.update(guarded(baseline, hist.close[-1]))
+        output.append(dict(row, **baseline))
+    return output

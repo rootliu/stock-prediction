@@ -322,3 +322,12 @@ numpy>=1.26.0
 
 在原命令前加 `GOLD_SHADOW_COMPASS=0` 可单独关闭，与 `GOLD_SHADOW_REVERSAL` 互不影响。
 见 [配对回测、校准反向分析及复现](report/gold_direction_2026-12-21/review.md)。
+
+### 方向与信心分离（2026-12-30）
+
+沿用原定时入口和正式字段。V2 与原版并列，仅供归档观察，不能覆盖 Direct，也不能据此提高推送信心。
+
+- `compass_v2_direction` 是校准前初判（`up/down/undecided`），不是概率最大类别。`compass_v2_confidence` 是初判一侧的概率百分数，无初判时为空；`compass_v2_up/down/flat` 为 0 至 1。
+- 当 `compass_conflict=true` 时，保留原有平盘概率，剩余概率由涨跌平分。无论因冲突还是原本就相等，只要 `compass_v2_neutral=true`，就应描述为“没有方向优势”，`compass_v2_close` 等于基准价。非中性时沿用原实验点价。所有 `compass_v2_signal` 均为 `watch`。
+- 在原命令前加 `GOLD_SHADOW_COMPASS_V2=0` 只关闭新版，`GOLD_SHADOW_COMPASS=0` 关闭两版。调用方应允许实验字段缺失。不要读取失败运行或上次成功运行的文件作为本次预测。
+- 离线评估加 `--guard` 才会比较 V2 并生成方向置信度分档。`expiry` 仅用于回测，不在定时预测中启用。见 [分档、历史压力测试和复现命令](report/gold_direction_2026-12-30/review.md)。
